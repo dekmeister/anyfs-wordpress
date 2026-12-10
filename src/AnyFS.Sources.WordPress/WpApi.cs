@@ -11,7 +11,9 @@ internal sealed record WpSiteInfo(string Name, string Description, Uri? Home, st
 /// <summary>
 /// The WordPress REST API, asked anonymously. <see cref="DiscoverAsync"/> finds it first: from the home page's
 /// <c>Link: &lt;…&gt;; rel="https://api.w.org/"</c> header, else at <c>/wp-json/</c>, else at <c>/?rest_route=/</c> (a site
-/// without pretty permalinks). Lists come a hundred items a request, the rest of the pages a few at a time once the first
+/// without pretty permalinks). A site hosted on WordPress.com links to WordPress.com's own API, one for all its sites,
+/// with the site named in the route (<c>?rest_route=/sites/example.wordpress.com</c>): its routes are then
+/// <c>/wp/v2/sites/example.wordpress.com/posts</c> and so on (<see cref="HostedSite"/>). Lists come a hundred items a request, the rest of the pages a few at a time once the first
 /// has said how many there are (<c>X-WP-TotalPages</c>).
 /// </summary>
 internal sealed class WpApi : IDisposable
@@ -23,6 +25,7 @@ internal sealed class WpApi : IDisposable
 
     private readonly Uri _site;
     private bool _queryStyle;
+    private string? _routePrefix;
 
     public WpApi(Uri site, HttpMessageHandler handler)
     {
@@ -36,6 +39,9 @@ internal sealed class WpApi : IDisposable
 
     /// <summary>The API's root, once found: <c>https://example.com/wp-json/</c> or <c>https://example.com/?rest_route=/</c>.</summary>
     public Uri Root { get; private set; } = null!;
+
+    /// <summary>The site's name on WordPress.com where it is hosted there (<c>example.wordpress.com</c>), else null.</summary>
+    public string? HostedSite { get; private set; }
 
     /// <summary>
     /// The handler a source sends through: decompressing, any certificate taken where asked, and the host's watcher told of
@@ -114,6 +120,8 @@ internal sealed class WpApi : IDisposable
 
                 Root = candidate;
                 _queryStyle = candidate.Query.Contains("rest_route=", StringComparison.Ordinal);
+                HostedSite = SiteNamed(candidate);
+                _routePrefix = HostedSite is null ? null : $"sites/{HostedSite}/";
                 return new WpSiteInfo(
                     WpJson.Str(index, "name") is { } name ? WebUtility.HtmlDecode(name) : "",
                     WpJson.Str(index, "description") is { } description ? WebUtility.HtmlDecode(description) : "",
@@ -131,6 +139,12 @@ internal sealed class WpApi : IDisposable
     public Uri Route(string route, string? query = null)
     {
         route = "/" + route.TrimStart('/');
+        if (_routePrefix is not null && route.StartsWith("/wp/v2/", StringComparison.Ordinal))
+        {
+            // WordPress.com: /wp/v2/posts is /wp/v2/sites/<site>/posts
+            route = "/wp/v2/" + _routePrefix + route["/wp/v2/".Length..];
+        }
+
         if (_queryStyle)
         {
             var path = Root.GetLeftPart(UriPartial.Path);
@@ -264,6 +278,19 @@ internal sealed class WpApi : IDisposable
             HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => new VfsException(VfsError.AccessDenied, said),
             _ => new VfsException(VfsError.Unavailable, said),
         };
+    }
+
+    /// <summary>
+    /// The site an API root names (<c>…?rest_route=/sites/example.wordpress.com</c>, or <c>…/wp-json/sites/example.wordpress.com/</c>):
+    /// a site hosted on WordPress.com. Null for a site's own API.
+    /// </summary>
+    internal static string? SiteNamed(Uri root)
+    {
+        var route = root.Query.Split('&', '?').FirstOrDefault(p => p.StartsWith("rest_route=", StringComparison.Ordinal)) is { } q
+            ? Uri.UnescapeDataString(q["rest_route=".Length..])
+            : root.AbsolutePath;
+        var segments = route.Split('/', StringSplitOptions.RemoveEmptyEntries).SkipWhile(s => s == "wp-json").ToList();
+        return segments is ["sites", var site] && site.Length > 0 ? site : null;
     }
 
     /// <summary>The API's address from a response's <c>Link</c> headers, or null.</summary>

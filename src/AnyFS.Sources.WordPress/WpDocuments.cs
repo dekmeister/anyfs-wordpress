@@ -21,14 +21,16 @@ internal static class WpDocuments
     /// <summary>A page's name (a file adds <c>.md</c>).</summary>
     public static string Title(WpPost post) => AnyFS.Sdk.SafeNames.Title(post.Name, 120);
 
-    public static byte[] Site(WpSiteInfo site, Uri address, Uri apiRoot)
+    public static byte[] Site(WpSiteInfo site, Uri address, Uri apiRoot, string? hostedSite = null, IReadOnlyCollection<string>? withheld = null)
     {
         var sb = new StringBuilder();
         sb.Append((site.Home ?? address).AbsoluteUri).Append("\n\n");
         sb.Append("# ").Append(site.Name.Length > 0 ? site.Name : address.Host).Append("\n\n");
         Line(sb, "Tagline", site.Description);
         Line(sb, "Time zone", site.TimeZone);
+        Line(sb, "Hosted on", hostedSite is null ? null : $"WordPress.com, as {hostedSite}");
         Line(sb, "REST API", apiRoot.AbsoluteUri);
+        Line(sb, "Not shown", withheld is { Count: > 0 } ? $"{string.Join(", ", withheld)}: the site keeps it to signed-in users" : null);
         return Bytes(sb);
     }
 
@@ -48,7 +50,7 @@ internal static class WpDocuments
         Line(sb, "Author", lookups.Authors.GetValueOrDefault(post.Author));
         Line(sb, "Categories", Names(post.Categories, lookups.Categories));
         Line(sb, "Tags", Names(post.Tags, lookups.Tags));
-        var cover = links.Cover(post.FeaturedMedia);
+        var cover = links.Cover(post.FeaturedMedia, post.CoverUrl);
         if (cover is { } c)
         {
             Line(sb, "Cover image", $"[{WpHtml.Escape(c.Name)}]({c.Link})");
@@ -130,9 +132,26 @@ internal static class WpDocuments
 /// </summary>
 internal sealed class WpLinks(WpMediaIndex media, string folder)
 {
-    /// <summary>The cover image's file name and link, or null where the post has none (or it is not public).</summary>
-    public (string Name, string Link)? Cover(long id)
-        => id != 0 && media.ById(id) is { } found ? (Name(found), found.Path is { } path ? Relative(folder, path) : found.Media.SourceUrl.AbsoluteUri) : null;
+    /// <summary>
+    /// The cover image's file name and link, or null where the post has none. Where the media library does not have it (not
+    /// public, or not readable: WordPress.com keeps it to signed-in users), the address the post itself gives for it
+    /// (Jetpack's <c>jetpack_featured_media_url</c>), as a file in the tree where it is one.
+    /// </summary>
+    public (string Name, string Link)? Cover(long id, Uri? address = null)
+    {
+        if (id != 0 && media.ById(id) is { } found)
+        {
+            return (Name(found), found.Path is { } path ? Relative(folder, path) : found.Media.SourceUrl.AbsoluteUri);
+        }
+
+        if (address is null)
+        {
+            return null;
+        }
+
+        var name = Uri.UnescapeDataString(address.AbsolutePath[(address.AbsolutePath.LastIndexOf('/') + 1)..]);
+        return (name.Length > 0 ? name : "cover", Relink(address.AbsoluteUri, null) ?? address.AbsoluteUri);
+    }
 
     /// <summary>A link or image's address, as the file in the tree it shows; null keeps the address (no such file, or no Media folder).</summary>
     public string? Relink(string address, string? cssClass)

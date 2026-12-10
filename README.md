@@ -1,7 +1,7 @@
 # AnyFS WordPress source (plugin)
 
-A third-party [AnyFS](https://github.com/fiddyschmitt/AnyFS) source plugin that shows a self-hosted WordPress site's **public** content as files,
-read-only, through the WordPress REST API with no sign-in.
+A third-party [AnyFS](https://github.com/fiddyschmitt/AnyFS) source plugin that shows a WordPress site's **public** content as files,
+read-only, through the WordPress REST API with no sign-in. Your own WordPress, or a site hosted on WordPress.com.
 
 ```
 Site.md                              the site's name, tagline and API address
@@ -57,6 +57,13 @@ AnyFS. **WordPress** then appears under Add source.
 - **Finding the API:** the home page's `Link: <…>; rel="https://api.w.org/"` header, else `/wp-json/`, else
   `/?rest_route=/` (a site without pretty permalinks). A site whose API refuses anonymous readers fails to start with a
   message saying so.
+- **WordPress.com:** a hosted site has no API of its own; its home page links to WordPress.com's shared API with the
+  site named in the route (`?rest_route=/sites/example.wordpress.com`), and every request then names it
+  (`/wp/v2/sites/example.wordpress.com/posts`). WordPress.com keeps the media library to signed-in users, so a hosted
+  site has no `Media/` folder. Covers come from the address each post gives (`jetpack_featured_media_url`), and
+  images keep their web addresses.
+- **Sections kept from anonymous readers:** at start each section is asked for once. One the site keeps to signed-in
+  users is left out of the tree, and `Site.md` says so ("Not shown").
 - **Reading:** each section (Posts, Pages, Media) is read whole the first time it is opened, 100 items a request, the
   pages after the first 4 at a time. Post bodies come with the list, so every Markdown file's size is exact. Authors,
   categories, tags and comments are read in bulk alongside. A site that hides its users just has no Author line.

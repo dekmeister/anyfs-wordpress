@@ -257,7 +257,7 @@ public sealed class WordPressSourceTests
 
         var (source, _) = await Sample.OpenAsync(wp, s => s.Comments = false);
         Assert.AreEqual(250, (await Sample.ListAsync(source, "Posts/2024")).Count);
-        Assert.AreEqual(3, wp.Requests.Count(r => r.StartsWith("GET /wp-json/wp/v2/posts?", StringComparison.Ordinal)));
+        Assert.AreEqual(3, wp.Requests.Count(r => r.StartsWith("GET /wp-json/wp/v2/posts?per_page=100", StringComparison.Ordinal)));
     }
 
     [TestMethod]
@@ -306,6 +306,88 @@ public sealed class WordPressSourceTests
         Assert.IsTrue(result.Success, result.Message);
         StringAssert.Contains(result.Message, "4 posts, 3 pages, 2 media files");
     }
+}
+
+/// <summary>A site hosted on WordPress.com: its API is WordPress.com's, named by the site, and its media library is kept to signed-in users.</summary>
+[TestClass]
+public sealed class WordPressComTests
+{
+    private static FakeWordPress Hosted()
+    {
+        var wp = Sample.Site();
+        wp.Hosted = true;
+        wp.HideUsers = true;
+
+        // WordPress.com gives each post its cover's address, which stands in for the media record it will not show
+        wp.Posts[0] = FakeWordPress.Post(10, "Hello world", "2025-06-01T09:00:00", "<p>Welcome.</p>", categories: [3], featuredMedia: 30);
+        return wp;
+    }
+
+    [TestMethod]
+    public async Task PostsAndPagesAreReadThroughWordPressComsApiNamingTheSite()
+    {
+        var wp = Hosted();
+        var (source, _) = await Sample.OpenAsync(wp);
+        Assert.AreEqual(2, (await Sample.ListAsync(source, "Posts")).Count);
+        CollectionAssert.AreEquivalent(new[] { "About.md", "Services" }, (await Sample.ListAsync(source, "Pages")).Select(e => e.Name).ToList());
+        Assert.IsTrue(wp.Requests.Any(r => r.StartsWith($"GET /wp-json/?rest_route=/wp/v2/sites/{FakeWordPress.HostedName}/posts", StringComparison.Ordinal)), string.Join("\n", wp.Requests));
+    }
+
+    [TestMethod]
+    public async Task TheMediaFolderIsLeftOutAndSiteMdSaysWhy()
+    {
+        var (source, _) = await Sample.OpenAsync(Hosted());
+        CollectionAssert.AreEquivalent(new[] { "Pages", "Posts", "Site.md" }, (await Sample.ListAsync(source, "")).Select(e => e.Name).ToList());
+        Assert.IsNull(await source.StatAsync("Media", CancellationToken.None));
+        var site = await Sample.ReadAsync(source, "Site.md");
+        StringAssert.Contains(site, $"**Hosted on:** WordPress.com, as {FakeWordPress.HostedName}");
+        StringAssert.Contains(site, "**Not shown:** Media: the site keeps it to signed-in users");
+    }
+
+    [TestMethod]
+    public async Task ImagesKeepTheirAddressesAndTheCoverComesFromThePost()
+    {
+        var wp = Hosted();
+        wp.Posts.Add(new
+        {
+            id = 15, date = "2025-08-01T09:00:00", date_gmt = "2025-08-01T09:00:00", modified_gmt = "2025-08-01T09:00:00", slug = "covered", link = FakeWordPress.Site + "covered/",
+            title = new { rendered = "Covered" }, content = new { rendered = "<p>x</p>", @protected = false }, author = 1, parent = 0, menu_order = 0,
+            categories = Array.Empty<long>(), tags = Array.Empty<long>(), featured_media = 99,
+            jetpack_featured_media_url = FakeWordPress.Site + "wp-content/uploads/2025/08/cover.jpg",
+        });
+        var (source, _) = await Sample.OpenAsync(wp);
+        StringAssert.Contains(await Sample.ReadAsync(source, "Posts/2025/2025-08-01 Covered.md"), $"**Cover image:** [cover.jpg]({FakeWordPress.Site}wp-content/uploads/2025/08/cover.jpg)");
+        StringAssert.Contains(await Sample.ReadAsync(source, "Posts/2025/2025-07-01 Pictures.md"), $"![A photo]({FakeWordPress.Site}wp-content/uploads/2026/03/photo-1024x683.jpg)");
+    }
+
+    [TestMethod]
+    public async Task TheCountLeavesOutWhatIsNotShown()
+    {
+        var (source, _) = await Sample.OpenAsync(Hosted());
+        await source.CountFilesAsync(CancellationToken.None);
+        Assert.AreEqual(EnumerationState.Complete, source.Counters.State);
+
+        // Site.md, 4 posts, 3 pages
+        Assert.AreEqual(8, source.Counters.FilesKnown);
+    }
+
+    [TestMethod]
+    public async Task TheTestButtonSaysWhereItIsHostedAndWhatIsNotShown()
+    {
+        var wp = Hosted();
+        var result = await WordPressPlugin.TestAsync(new WordPressSettings { Address = FakeWordPress.Site }, new Progress<string>(), wp, CancellationToken.None);
+        Assert.IsTrue(result.Success, result.Message);
+        StringAssert.Contains(result.Message, $"hosted on WordPress.com as {FakeWordPress.HostedName}");
+        StringAssert.Contains(result.Message, "4 posts, 3 pages");
+        StringAssert.Contains(result.Message, "Not shown: media files");
+    }
+
+    [TestMethod]
+    [DataRow("https://public-api.wordpress.com/wp-json/?rest_route=/sites/example.wordpress.com", "example.wordpress.com")]
+    [DataRow("https://public-api.wordpress.com/wp-json/sites/example.wordpress.com/", "example.wordpress.com")]
+    [DataRow("https://example.com/wp-json/", null)]
+    [DataRow("https://example.com/?rest_route=/", null)]
+    public void AHostedSiteIsKnownByItsApiRoot(string root, string? site) => Assert.AreEqual(site, WpApi.SiteNamed(new Uri(root)));
 }
 
 [TestClass]

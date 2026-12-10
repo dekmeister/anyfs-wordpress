@@ -35,6 +35,9 @@ public sealed class WordPressSource : SourceBase, ICountable
     private Refreshing<WpLookups>? _lookups;
     private Refreshing<IReadOnlyDictionary<long, IReadOnlyList<WpComment>>>? _comments;
 
+    // the sections the site keeps to signed-in users (WordPress.com's media library): left out of the tree
+    private readonly HashSet<string> _withheld = new(StringComparer.OrdinalIgnoreCase);
+
     public WordPressSource(WordPressSettings settings)
         : this(settings, handler: null)
     {
@@ -84,12 +87,31 @@ public sealed class WordPressSource : SourceBase, ICountable
         _pages = new Refreshing<WpSection>(ReadPagesAsync, every, stopping, Failed, Succeeded);
         _media = new Refreshing<WpSection>(ReadMediaAsync, every, stopping, Failed, Succeeded);
 
+        // a section the site will not list for anonymous readers is left out, said once here rather than on every opening
+        foreach (var (name, route) in new[] { (WpDocuments.PostsFolder, "wp/v2/posts"), (WpDocuments.PagesFolder, "wp/v2/pages"), (WpDocuments.MediaFolder, "wp/v2/media") })
+        {
+            try
+            {
+                await _api.TotalAsync(route, ct).ConfigureAwait(false);
+            }
+            catch (VfsException ex) when (ex.Error is VfsError.AccessDenied)
+            {
+                _withheld.Add(name);
+                Logger.LogWarning("wordpress: {Site} keeps {Section} to signed-in users; it is left out ({Why})", url, name, ex.Message);
+            }
+        }
+
         // the root is known at once: the site's own file and a folder per section shown
         _root = new WpFolder("");
-        _root.Add(new WpText(WpDocuments.SiteFile, WpDocuments.Site(site, url, _api.Root), modified: null));
+        _root.Add(new WpText(WpDocuments.SiteFile, WpDocuments.Site(site, url, _api.Root, _api.HostedSite, _withheld.Order(StringComparer.Ordinal).ToList()), modified: null));
         foreach (var (name, _) in Sections())
         {
             _root.Add(new WpFolder(name));
+        }
+
+        if (!Sections().Any())
+        {
+            throw new SourceFailedException($"{url} shows none of Posts, Pages and Media to anonymous readers: each is kept to signed-in users.", permanent: true);
         }
 
         Logger.LogInformation("wordpress: serving {Site} ({Name}) through {Api}", url, site.Name, _api.Root);
@@ -184,17 +206,17 @@ public sealed class WordPressSource : SourceBase, ICountable
     /// <summary>The sections shown, in the order of the settings.</summary>
     private IEnumerable<(string Name, Refreshing<WpSection> Section)> Sections()
     {
-        if (_settings.Posts && _posts is not null)
+        if (_settings.Posts && _posts is not null && !_withheld.Contains(WpDocuments.PostsFolder))
         {
             yield return (WpDocuments.PostsFolder, _posts);
         }
 
-        if (_settings.Pages && _pages is not null)
+        if (_settings.Pages && _pages is not null && !_withheld.Contains(WpDocuments.PagesFolder))
         {
             yield return (WpDocuments.PagesFolder, _pages);
         }
 
-        if (_settings.Media && _media is not null)
+        if (_settings.Media && _media is not null && !_withheld.Contains(WpDocuments.MediaFolder))
         {
             yield return (WpDocuments.MediaFolder, _media);
         }
@@ -416,6 +438,11 @@ public sealed class WordPressSource : SourceBase, ICountable
     /// </summary>
     private async Task<WpMediaIndex> MediaIndexAsync(CancellationToken ct)
     {
+        if (_withheld.Contains(WpDocuments.MediaFolder))
+        {
+            return WpMediaIndex.Empty;
+        }
+
         try
         {
             return (await _media!.GetAsync(ct).ConfigureAwait(false)).Media ?? WpMediaIndex.Empty;

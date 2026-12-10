@@ -15,6 +15,12 @@ internal sealed class FakeWordPress : HttpMessageHandler
 {
     public const string Site = "https://blog.example.test/";
 
+    /// <summary>WordPress.com's API, one for all its sites (<see cref="Hosted"/>).</summary>
+    public const string HostedApi = "https://public-api.wordpress.test/";
+
+    /// <summary>The site's name on WordPress.com.</summary>
+    public const string HostedName = "blogexample.wordpress.test";
+
     public List<object> Posts { get; } = [];
 
     public List<object> Pages { get; } = [];
@@ -39,6 +45,12 @@ internal sealed class FakeWordPress : HttpMessageHandler
 
     /// <summary>A security plugin keeps the API to signed-in users.</summary>
     public bool Closed { get; set; }
+
+    /// <summary>
+    /// Hosted on WordPress.com: the site has no API of its own; its home page links to WordPress.com's, whose routes name
+    /// the site (<c>?rest_route=/wp/v2/sites/&lt;site&gt;/posts</c>) and whose media library is kept to signed-in users.
+    /// </summary>
+    public bool Hosted { get; set; }
 
     /// <summary>Users are hidden from anonymous readers, as many sites do.</summary>
     public bool HideUsers { get; set; }
@@ -96,7 +108,13 @@ internal sealed class FakeWordPress : HttpMessageHandler
         var query = HttpUtility.ParseQueryString(uri.Query);
         var path = uri.AbsolutePath;
 
-        if (uri.GetLeftPart(UriPartial.Authority) + "/" != Site)
+        var authority = uri.GetLeftPart(UriPartial.Authority) + "/";
+        if (Hosted && authority == HostedApi)
+        {
+            return Task.FromResult(HostedAnswer(query["rest_route"] ?? "", query));
+        }
+
+        if (authority != Site)
         {
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
         }
@@ -115,7 +133,11 @@ internal sealed class FakeWordPress : HttpMessageHandler
         }
 
         string? route = null;
-        if (QueryStyle)
+        if (Hosted)
+        {
+            route = null;
+        }
+        else if (QueryStyle)
         {
             route = path == "/" ? query["rest_route"] : null;
         }
@@ -132,7 +154,8 @@ internal sealed class FakeWordPress : HttpMessageHandler
                 var home = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html><body>Home</body></html>", Encoding.UTF8, "text/html") };
                 if (LinkHeader)
                 {
-                    home.Headers.Add("Link", $"<{(QueryStyle ? Site + "?rest_route=/" : Site + "wp-json/")}>; rel=\"https://api.w.org/\"");
+                    var api = Hosted ? $"{HostedApi}wp-json/?rest_route=/sites/{HostedName}" : QueryStyle ? Site + "?rest_route=/" : Site + "wp-json/";
+                    home.Headers.Add("Link", $"<{api}>; rel=\"https://api.w.org/\"");
                 }
 
                 return Task.FromResult(home);
@@ -146,7 +169,32 @@ internal sealed class FakeWordPress : HttpMessageHandler
             return Task.FromResult(Json(HttpStatusCode.Unauthorized, new { code = "rest_not_logged_in", message = "You are not currently logged in." }));
         }
 
-        return Task.FromResult(route.TrimEnd('/') switch
+        return Task.FromResult(Answer(route, query));
+    }
+
+    /// <summary>WordPress.com's API: the site's index at <c>/sites/&lt;site&gt;</c>, its routes under <c>/wp/v2/sites/&lt;site&gt;/</c>, media refused.</summary>
+    private HttpResponseMessage HostedAnswer(string route, System.Collections.Specialized.NameValueCollection query)
+    {
+        var prefix = $"/wp/v2/sites/{HostedName}/";
+        if (route.TrimEnd('/') == $"/sites/{HostedName}")
+        {
+            return Answer("/", query);
+        }
+
+        if (!route.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return Json(HttpStatusCode.NotFound, new { code = "rest_no_route", message = "No route was found matching the URL and request method." });
+        }
+
+        var own = "/wp/v2/" + route[prefix.Length..];
+        return own.TrimEnd('/') == "/wp/v2/media"
+            ? Json(HttpStatusCode.Unauthorized, new { code = "rest_cannot_view", message = "Sorry, you are not allowed to view media." })
+            : Answer(own, query);
+    }
+
+    private HttpResponseMessage Answer(string route, System.Collections.Specialized.NameValueCollection query)
+    {
+        return route.TrimEnd('/') switch
         {
             "" => Json(HttpStatusCode.OK, new { name = "Example &amp; Blog", description = "Just another site", home = Site.TrimEnd('/'), timezone_string = "Australia/Sydney", namespaces = new[] { "oembed/1.0", "wp/v2" } }),
             "/wp/v2/posts" => Paged(Posts, query),
@@ -157,7 +205,7 @@ internal sealed class FakeWordPress : HttpMessageHandler
             "/wp/v2/tags" => Paged(Tags, query),
             "/wp/v2/users" => HideUsers ? Json(HttpStatusCode.Unauthorized, new { code = "rest_user_cannot_view", message = "Sorry, you are not allowed to list users." }) : Paged(Users, query),
             _ => Json(HttpStatusCode.NotFound, new { code = "rest_no_route", message = "No route was found matching the URL and request method." }),
-        });
+        };
     }
 
     private static HttpResponseMessage Paged(List<object> items, System.Collections.Specialized.NameValueCollection query)

@@ -14,7 +14,7 @@ public sealed class WordPressPlugin : ISourcePlugin, IValidatable, ITestable
 
     public string DisplayName => "WordPress";
 
-    public string Description => "A self-hosted WordPress site's public posts and pages as Markdown, with their comments, and its media library, read through the REST API with no sign-in. Read-only.";
+    public string Description => "A WordPress site's public posts and pages as Markdown, with their comments, and its media library, read through the REST API with no sign-in: your own WordPress, or a site hosted on WordPress.com (whose media library needs a sign-in, so is not shown). Read-only.";
 
     public string TypeFolder => "wordpress";
 
@@ -84,23 +84,29 @@ public sealed class WordPressPlugin : ISourcePlugin, IValidatable, ITestable
             var site = await api.DiscoverAsync(ct).ConfigureAwait(false);
             progress.Report("Found it; counting what the source would show");
             var counts = new List<string>();
-            if (s.Posts)
+            var withheld = new List<string>();
+            foreach (var (shown, route, what) in new[] { (s.Posts, "wp/v2/posts", "post"), (s.Pages, "wp/v2/pages", "page"), (s.Media, "wp/v2/media", "media file") })
             {
-                counts.Add(Count(await api.TotalAsync("wp/v2/posts", ct).ConfigureAwait(false), "post"));
-            }
+                if (!shown)
+                {
+                    continue;
+                }
 
-            if (s.Pages)
-            {
-                counts.Add(Count(await api.TotalAsync("wp/v2/pages", ct).ConfigureAwait(false), "page"));
-            }
-
-            if (s.Media)
-            {
-                counts.Add(Count(await api.TotalAsync("wp/v2/media", ct).ConfigureAwait(false), "media file"));
+                try
+                {
+                    counts.Add(Count(await api.TotalAsync(route, ct).ConfigureAwait(false), what));
+                }
+                catch (VfsException ex) when (ex.Error is VfsError.AccessDenied)
+                {
+                    withheld.Add(what + "s");
+                }
             }
 
             var name = site.Name.Length == 0 ? url.Host : $"\"{site.Name}\"";
-            return new TestResult(true, $"Found {name}, its REST API at {api.Root}. The source shows {string.Join(", ", counts)}.");
+            var hosted = api.HostedSite is null ? "" : $" (hosted on WordPress.com as {api.HostedSite})";
+            var shows = counts.Count == 0 ? "nothing to anonymous readers" : string.Join(", ", counts);
+            var left = withheld.Count == 0 ? "" : $" Not shown: {string.Join(" and ", withheld)}, which the site keeps to signed-in users.";
+            return new TestResult(counts.Count > 0, $"Found {name}{hosted}, its REST API at {api.Root}. The source shows {shows}.{left}");
         }
         catch (SourceFailedException ex)
         {

@@ -9,7 +9,7 @@ namespace AnyFS.Sources.WordPress;
 public sealed class WordPressSettings
 {
     [Setting("Address", Required = true, Primary = true, Order = 0, Placeholder = "https://blog.example.com",
-        Hint = "The site's address as the browser shows it. A site in a folder (https://example.com/blog) is given with its folder.")]
+        Hint = "The site's address as the browser shows it. A site in a folder (https://example.com/blog) is given with its folder. A site hosted on WordPress.com is given by its own address too; its media library needs a sign-in, so it has no Media folder.")]
     public string Address { get; set; } = "";
 
     [Setting("Posts", Order = 1, Hint = "A Posts folder: a folder per year, each post one Markdown file named by the day it was published.")]

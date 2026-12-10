@@ -54,10 +54,11 @@ internal sealed record WpPost(
     bool Protected,
     IReadOnlyList<long> Categories,
     IReadOnlyList<long> Tags,
-    long FeaturedMedia = 0)
+    long FeaturedMedia = 0,
+    Uri? CoverUrl = null)
 {
     /// <summary>The fields asked for (<c>_fields</c>), so that a list carries nothing the files do not use.</summary>
-    public const string Fields = "id,date,date_gmt,modified_gmt,slug,link,title,content,author,parent,menu_order,categories,tags,featured_media";
+    public const string Fields = "id,date,date_gmt,modified_gmt,slug,link,title,content,author,parent,menu_order,categories,tags,featured_media,jetpack_featured_media_url";
 
     /// <summary>The title as text (the API gives it as HTML, entities and all), else the slug, else its id.</summary>
     public string Name => Title.Length > 0 ? Title : Slug.Length > 0 ? Slug : $"Untitled {Id.ToString(CultureInfo.InvariantCulture)}";
@@ -85,7 +86,8 @@ internal sealed record WpPost(
             WpJson.Bool(WpJson.Obj(e, "content"), "protected"),
             WpJson.Ids(e, "categories"),
             WpJson.Ids(e, "tags"),
-            WpJson.Long(e, "featured_media") ?? 0);
+            WpJson.Long(e, "featured_media") ?? 0,
+            Uri.TryCreate(WpJson.Str(e, "jetpack_featured_media_url"), UriKind.Absolute, out var cover) ? cover : null);
     }
 
     /// <summary>A title's HTML as plain text on one line: tags dropped, entities decoded.</summary>
