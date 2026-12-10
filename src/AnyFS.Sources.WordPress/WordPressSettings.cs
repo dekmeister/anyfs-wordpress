@@ -74,6 +74,7 @@ public sealed class WordPressSettings
             path += "/";
         }
 
-        return new UriBuilder(uri.Scheme, uri.Host, uri.Port, path).Uri;
+        // Not UriBuilder(scheme, host, port, path): the trimmed AnyFS host does not keep that constructor (MissingMethodException).
+        return new UriBuilder(uri.Scheme, uri.Host, uri.Port) { Path = path }.Uri;
     }
 }

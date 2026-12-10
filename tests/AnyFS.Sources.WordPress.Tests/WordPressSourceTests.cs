@@ -424,6 +424,10 @@ public sealed class WordPressSettingsTests
     [DataRow("https://example.com/wp-admin/edit.php?post_type=page", "https://example.com/")]
     [DataRow("https://example.com/blog/wp-json/wp/v2/posts", "https://example.com/blog/")]
     [DataRow("https://example.com/#top", "https://example.com/")]
+    [DataRow("https://user:pw@example.com:8443/blog/wp-login.php", "https://example.com:8443/blog/")]
+    [DataRow("https://example.com:443/", "https://example.com/")]
+    [DataRow("http://[fd00::5]:8080/wp-admin/", "http://[fd00::5]:8080/")]
+    [DataRow("https://example.com/my%20blog/?p=1", "https://example.com/my%20blog/")]
     public void AddressesAreTidied(string given, string expected) => Assert.AreEqual(expected, WordPressSettings.Tidy(given)?.AbsoluteUri);
 
     [TestMethod]
