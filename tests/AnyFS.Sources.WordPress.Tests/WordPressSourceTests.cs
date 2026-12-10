@@ -391,6 +391,31 @@ public sealed class WordPressComTests
 }
 
 [TestClass]
+public sealed class WpHtmlTests
+{
+    [TestMethod]
+    public void AQuoteHasNoEmptyLinesAtItsEnds()
+    {
+        const string html = "<p>Before.</p>\n<blockquote class=\"wp-block-quote\">\n<p class=\"wp-block-paragraph\"><em>&#8220;Come, pain, feed on me.&#8221;</em></p>\n</blockquote>\n<p>After.</p>";
+        Assert.AreEqual("Before.\n\n> *“Come, pain, feed on me.”*\n\nAfter.", WpHtml.ToMarkdown(html, null));
+    }
+
+    [TestMethod]
+    public void AQuoteKeepsOneEmptyLineBetweenItsParagraphs()
+    {
+        const string html = "<blockquote><p>One.</p><p>Two.</p><cite>Someone</cite></blockquote>";
+        Assert.AreEqual("> One.\n>\n> Two.\n>\n> *Someone*", WpHtml.ToMarkdown(html, null));
+    }
+
+    [TestMethod]
+    public void HeadingsListsAndLinksConvert()
+    {
+        const string html = "<h2>Intro</h2><p>See <a href=\"/about/\">about</a>.</p><ol><li>one</li><li>two<ul><li>inner</li></ul></li></ol>";
+        Assert.AreEqual("## Intro\n\nSee [about](https://example.test/about/).\n\n1. one\n2. two\n  - inner", WpHtml.ToMarkdown(html, new Uri("https://example.test/")));
+    }
+}
+
+[TestClass]
 public sealed class WordPressSettingsTests
 {
     [TestMethod]

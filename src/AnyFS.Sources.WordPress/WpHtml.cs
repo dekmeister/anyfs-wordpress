@@ -323,7 +323,35 @@ internal static partial class WpHtml
             var text = _out.ToString();
             text = TrailingSpaces().Replace(text, m => m.Value.StartsWith("  ", StringComparison.Ordinal) && !m.Value.StartsWith("   ", StringComparison.Ordinal) ? "  \n" : "\n");
             text = BlankLines().Replace(text, "\n\n");
-            return text.Trim('\n', ' ');
+            return TidyQuotes(text).Trim('\n', ' ');
+        }
+
+        /// <summary>
+        /// A quote's empty lines (<c>&gt;</c> alone) as Markdown wants them: one between its paragraphs, none at its start or
+        /// end. The blocks inside a quote each start and end with one, so they come out in runs.
+        /// </summary>
+        private static string TidyQuotes(string text)
+        {
+            var kept = new List<string>();
+            foreach (var line in text.Split('\n'))
+            {
+                if (EmptyQuote().IsMatch(line) && (kept.Count == 0 || !kept[^1].StartsWith('>') || EmptyQuote().IsMatch(kept[^1])))
+                {
+                    continue;
+                }
+
+                kept.Add(line);
+            }
+
+            for (var i = kept.Count - 1; i >= 0; i--)
+            {
+                if (EmptyQuote().IsMatch(kept[i]) && (i == kept.Count - 1 || !kept[i + 1].StartsWith('>')))
+                {
+                    kept.RemoveAt(i);
+                }
+            }
+
+            return string.Join('\n', kept);
         }
 
         private string? Resolve(string? address)
@@ -382,11 +410,12 @@ internal static partial class WpHtml
             _out.Append('\n').Append(Prefix());
         }
 
-        /// <summary>A blank line between blocks (nothing at the very start).</summary>
+        /// <summary>A blank line between blocks (at the very start, only the quote's marker where it is in one).</summary>
         private void Block()
         {
-            if (_out.Length == 0)
+            if (_out.Length == 0 || (_quote > 0 && _out.Length == Prefix().Length && _out.ToString() == Prefix()))
             {
+                _out.Clear().Append(Prefix());
                 return;
             }
 
@@ -430,4 +459,7 @@ internal static partial class WpHtml
 
     [GeneratedRegex(@"\n(?:[ ]*\n){2,}")]
     private static partial Regex BlankLines();
+
+    [GeneratedRegex(@"^(?:[ ]*>)+[ ]*$")]
+    private static partial Regex EmptyQuote();
 }
