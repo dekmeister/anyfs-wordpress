@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/AnyFS.Sources.WordPress/AnyFS.Sources.WordPress.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/AnyFS.Sources.WordPress.Tests/AnyFS.Sources.WordPress.Tests.csproj" />
+  </Folder>
+</Solution>
